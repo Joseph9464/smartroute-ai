@@ -152,6 +152,13 @@ const Optimization = () => {
             </div>
           )}
 
+          <p className="text-sm text-slate-600">Predicted times use a fixed traffic and weather scenario. Map lines illustrate visit order and geographic segments.</p>
+          {optResult?.baseline_missing_customers?.length > 0 && (
+            <p className="text-sm text-slate-600">
+              Nearest neighbor left {optResult.baseline_missing_customers.length} customers unserved.
+            </p>
+          )}
+
           {optResult && (
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
@@ -164,11 +171,11 @@ const Optimization = () => {
               </div>
               <div className="bg-slate-100 p-4 rounded-xl shadow-sm border border-slate-300">
                 <p className="text-sm text-slate-600 font-medium">Baseline Time</p>
-                <p className="text-xl font-bold text-slate-700">{optResult.baseline_time?.toFixed(1)} min</p>
+                <p className="text-xl font-bold text-slate-700">{optResult.baseline_time == null ? 'Unavailable' : optResult.baseline_time.toFixed(1) + ' min'}</p>
               </div>
               <div className="bg-green-50 p-4 rounded-xl shadow-sm border border-green-200">
                 <p className="text-sm text-green-700 font-medium">Improvement</p>
-                <p className="text-xl font-bold text-green-700">+{optResult.improvement.toFixed(1)}%</p>
+                <p className="text-xl font-bold text-green-700">{optResult.improvement == null ? 'Not comparable' : optResult.improvement.toFixed(1) + '%'}</p>
               </div>
             </div>
           )}

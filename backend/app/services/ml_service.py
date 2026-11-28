@@ -1,142 +1,152 @@
+"""Train and serve travel-time regressors with isolated model selection."""
+
 import os
-import pandas as pd
-import joblib
-from sklearn.linear_model import LinearRegression
-from sklearn.ensemble import RandomForestRegressor, GradientBoostingRegressor
-from sklearn.model_selection import train_test_split
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from app.schemas.prediction import PredictionRequest, TrainingMetrics, MultiModelTrainingResponse
-import time
-
 from pathlib import Path
+from time import perf_counter
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
+import joblib
+import numpy as np
+import pandas as pd
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.model_selection import train_test_split
+from sklearn.pipeline import Pipeline, make_pipeline
+from sklearn.preprocessing import OneHotEncoder
+
+from app.schemas.prediction import (
+    MultiModelTrainingResponse,
+    PredictionRequest,
+    TrainingMetrics,
+)
+
+BASE_DIR = Path(__file__).resolve().parents[2]
 IS_VERCEL = os.environ.get("VERCEL") == "1"
-
 MODEL_DIR = Path("/tmp/models") if IS_VERCEL else BASE_DIR / "models"
 DATA_DIR = Path("/tmp/data") if IS_VERCEL else BASE_DIR / "data"
-
 MODEL_PATH = MODEL_DIR / "best_model.joblib"
 FALLBACK_MODEL_PATH = BASE_DIR / "models" / "best_model.joblib"
 OLD_FALLBACK_MODEL_PATH = BASE_DIR / "models" / "trained_model.joblib"
+CATEGORIES = ["traffic_level", "weather"]
+FEATURES = ["distance", "hour", "day_of_week", *CATEGORIES]
 TRAFFIC_MAP = {"Low": 0, "Medium": 1, "High": 2}
 WEATHER_MAP = {"Sunny": 0, "Cloudy": 1, "Rainy": 2}
-
-def prepare_features(df: pd.DataFrame):
-    df = df.copy()
-    if 'traffic_level' in df.columns:
-        df['traffic_level'] = df['traffic_level'].map(TRAFFIC_MAP)
-    if 'weather' in df.columns:
-        df['weather'] = df['weather'].map(WEATHER_MAP)
-    return df
-
-def train_model() -> MultiModelTrainingResponse:
-    global _cached_model
-    data_path = DATA_DIR / "synthetic_data.csv"
-    
-    if not data_path.exists():
-        fallback = BASE_DIR / "data" / "synthetic_data.csv"
-        if fallback.exists():
-            data_path = fallback
-        else:
-            raise FileNotFoundError("Data file not found. Generate synthetic data first.")
-        
-    df = pd.read_csv(data_path)
-    df = prepare_features(df)
-    
-    X = df[['distance', 'hour', 'day_of_week', 'traffic_level', 'weather']]
-    y = df['historical_travel_time']
-    
-    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
-    
-    models_to_train = {
-        "Linear Regression": LinearRegression(),
-        "Random Forest": RandomForestRegressor(n_estimators=100, random_state=42),
-        "Gradient Boosting": GradientBoostingRegressor(n_estimators=100, random_state=42)
-    }
-    
-    results = []
-    best_rmse = float('inf')
-    best_model_name = ""
-    best_model = None
-    
-    for name, model in models_to_train.items():
-        start = time.time()
-        model.fit(X_train, y_train)
-        train_time = time.time() - start
-        
-        preds = model.predict(X_test)
-        mae = mean_absolute_error(y_test, preds)
-        rmse = mean_squared_error(y_test, preds, squared=False)
-        r2 = r2_score(y_test, preds)
-        
-        results.append(TrainingMetrics(
-            model_name=name,
-            mae=mae,
-            rmse=rmse,
-            r2=r2,
-            training_time=train_time
-        ))
-        
-        if rmse < best_rmse:
-            best_rmse = rmse
-            best_model_name = name
-            best_model = model
-            
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(best_model, str(MODEL_PATH))
-    _cached_model = best_model  # Update cache immediately
-    
-    return MultiModelTrainingResponse(models=results, best_model=best_model_name)
-
 _cached_model = None
+
+
+def _predictions(model, features: pd.DataFrame) -> np.ndarray:
+    predictions = np.asarray(model.predict(features), dtype=float)
+    fallback = features["distance"].to_numpy(dtype=float) * 1.5
+    return np.where(
+        np.isfinite(predictions) & (predictions >= 0), predictions, fallback
+    )
+
+
+def _metrics(name, model, features, target, training_time) -> TrainingMetrics:
+    started = perf_counter()
+    preds = _predictions(model, features)
+    return TrainingMetrics(
+        model_name=name,
+        mae=mean_absolute_error(target, preds),
+        rmse=float(np.sqrt(mean_squared_error(target, preds))),
+        r2=r2_score(target, preds),
+        training_time=training_time,
+        inference_time=perf_counter() - started,
+    )
+
+
+def train_model(*, seed: int = 42) -> MultiModelTrainingResponse:
+    data_path = DATA_DIR / "synthetic_data.csv"
+    if not data_path.exists():
+        data_path = BASE_DIR / "data" / "synthetic_data.csv"
+    if not data_path.exists():
+        raise FileNotFoundError("Data file not found. Generate synthetic data first.")
+    data = pd.read_csv(data_path)
+    if len(data) < 10:
+        raise ValueError(
+            "At least ten delivery records are required for train/validation/test."
+        )
+
+    development, test = train_test_split(data, test_size=0.2, random_state=seed)
+    train, validation = train_test_split(development, test_size=0.25, random_state=seed)
+    target = "historical_travel_time"
+    candidates = {
+        "Linear Regression": LinearRegression(),
+        "Random Forest": RandomForestRegressor(n_estimators=100, random_state=seed),
+        "Gradient Boosting": GradientBoostingRegressor(
+            n_estimators=100, random_state=seed
+        ),
+    }
+    models, results = {}, []
+    for name, estimator in candidates.items():
+        encoding = ColumnTransformer(
+            [
+                (
+                    "categorical",
+                    OneHotEncoder(handle_unknown="ignore", sparse_output=False),
+                    CATEGORIES,
+                )
+            ],
+            remainder="passthrough",
+        )
+        model = make_pipeline(encoding, estimator)
+        started = perf_counter()
+        model.fit(train[FEATURES], train[target])
+        results.append(
+            _metrics(
+                name,
+                model,
+                validation[FEATURES],
+                validation[target],
+                perf_counter() - started,
+            )
+        )
+        models[name] = model
+
+    best_name = min(results, key=lambda result: result.rmse).model_name
+    best_model = models[best_name]
+    started = perf_counter()
+    best_model.fit(development[FEATURES], development[target])
+    final = _metrics(
+        best_name,
+        best_model,
+        test[FEATURES],
+        test[target],
+        perf_counter() - started,
+    )
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(best_model, MODEL_PATH)
+    global _cached_model
+    _cached_model = best_model
+    return MultiModelTrainingResponse(
+        models=results, best_model=best_name, test_metrics=final
+    )
+
 
 def get_model():
     global _cached_model
     if _cached_model is None:
-        if MODEL_PATH.exists():
-            _cached_model = joblib.load(str(MODEL_PATH))
-        elif FALLBACK_MODEL_PATH.exists():
-            _cached_model = joblib.load(str(FALLBACK_MODEL_PATH))
-        elif OLD_FALLBACK_MODEL_PATH.exists():
-            _cached_model = joblib.load(str(OLD_FALLBACK_MODEL_PATH))
+        for path in (MODEL_PATH, FALLBACK_MODEL_PATH, OLD_FALLBACK_MODEL_PATH):
+            if path.exists():
+                _cached_model = joblib.load(path)
+                break
         else:
             raise FileNotFoundError("Model not trained yet.")
     return _cached_model
 
+
 def predict_travel_time(req: PredictionRequest) -> float:
-    model = get_model()
-    
-    df = pd.DataFrame([{
-        "distance": req.distance,
-        "hour": req.hour,
-        "day_of_week": req.day_of_week,
-        "traffic_level": req.traffic_level,
-        "weather": req.weather
-    }])
-    
-    df = prepare_features(df)
-    pred = model.predict(df)[0]
-    
-    return float(pred)
+    return predict_travel_times_bulk([req])[0]
+
 
 def predict_travel_times_bulk(reqs: list[PredictionRequest]) -> list[float]:
     if not reqs:
         return []
-    
     model = get_model()
-    df = pd.DataFrame([
-        {
-            "distance": r.distance,
-            "hour": r.hour,
-            "day_of_week": r.day_of_week,
-            "traffic_level": r.traffic_level,
-            "weather": r.weather
-        } for r in reqs
-    ])
-    
-    df = prepare_features(df)
-    preds = model.predict(df)
-    
-    return [float(p) for p in preds]
-
+    features = pd.DataFrame([req.model_dump() for req in reqs], columns=FEATURES)
+    if not isinstance(model, Pipeline):
+        # Older model artifacts used numeric codes.
+        features["traffic_level"] = features["traffic_level"].map(TRAFFIC_MAP).fillna(1)
+        features["weather"] = features["weather"].map(WEATHER_MAP).fillna(0)
+    return _predictions(model, features).tolist()

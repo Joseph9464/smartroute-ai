@@ -44,9 +44,15 @@ const MachineLearning = () => {
             <BrainCircuit className="w-8 h-8 text-green-600 mt-1" />
             <div>
               <h3 className="text-lg font-bold text-green-800">Best Model Selected: {results.best_model}</h3>
-              <p className="text-sm text-green-700 mt-1">This model has automatically been set as the active predictor for route optimization.</p>
+              <p className="text-sm text-green-700 mt-1">Selected by validation RMSE. The table reports validation scores.</p>
             </div>
           </div>
+
+          {results.test_metrics && (
+            <p className="text-sm text-slate-600">
+              Final test RMSE for the selected model: {results.test_metrics.rmse.toFixed(3)} min.
+            </p>
+          )}
 
           <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
             <table className="w-full text-left">

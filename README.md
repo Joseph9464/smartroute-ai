@@ -1,8 +1,17 @@
 # SmartRoute AI
 
-**AI-Assisted Vehicle Routing Optimization**
+**Hybrid Machine Learning and Combinatorial Optimization for Intelligent Logistics**
 
-SmartRoute AI is a full-stack platform that combines **Machine Learning** and **Mathematical Optimization** to solve complex delivery routing problems. It predicts travel times dynamically based on traffic and weather conditions using a Random Forest model, and uses Google OR-Tools to solve the Capacitated Vehicle Routing Problem (CVRP).
+SmartRoute AI combines travel-time prediction with Google OR-Tools
+for capacitated vehicle routing. The existing FastAPI and React workflow
+generates synthetic data, trains candidate models, solves a CVRP and
+displays the resulting routes on a map.
+
+Route costs are estimated under a fixed hour, weekday, traffic level and
+weather scenario. Geographic distances are Haversine great-circle distances.
+The map illustrates visit order with geographic segments.
+
+[SmartRoute AI 2.0 roadmap](ROADMAP.md)
 
 ## Project Architecture
 
@@ -16,7 +25,7 @@ SmartRoute AI is a full-stack platform that combines **Machine Learning** and **
                     ┌─────────────────────┐
                     │ Machine Learning    │
                     │ Prediction Engine   │
-                    │ (Random Forest)     │
+                    │ (selected model)     │
                     └──────────┬──────────┘
                                │
                                ▼
@@ -34,7 +43,7 @@ SmartRoute AI is a full-stack platform that combines **Machine Learning** and **
 
 ## Features
 - **Machine Learning**: Predicts travel time given geographic distance, time of day, weather, and traffic.
-- **Optimization**: Solves the CVRP using a Guided Local Search metaheuristic to minimize total expected travel time.
+- **Optimization**: Solves the CVRP using a Guided Local Search metaheuristic to minimize total predicted travel time for the configured scenario.
 - **Interactive UI**: A unified dashboard built with React and Tailwind CSS that allows end-to-end data generation, training, and route visualization.
 - **Deployment**: Fully dockerized backend (FastAPI) and frontend (Vite).
 
@@ -72,13 +81,34 @@ Where $T_{ij}$ is the travel time predicted by the Machine Learning model.
 
 ## API Documentation
 
-- `POST /api/datasets/generate`: Generates synthetic customer and historical delivery data.
-- `POST /api/ml/train`: Trains the Random Forest Regressor and outputs RMSE/MAE/R².
+- `POST /api/datasets/generate`: Generates synthetic customers and deliveries. Optional query parameter: seed (default 42).
+- `POST /api/ml/train`: Compares linear regression, random forest and gradient boosting by validation RMSE. Returns final test metrics for the selected model.
 - `POST /api/ml/predict`: Predicts the travel time for a single delivery route.
 - `POST /api/optimization/run`: Solves the CVRP for a configured number of vehicles and capacity.
 
-## Future Improvements
-- **Model Comparison**: Integrate Gradient Boosting (XGBoost) and Linear Regression for performance comparison.
-- **Alternate Solvers**: Provide implementations using Pyomo and HiGHS.
-- **Data Upload**: Allow users to upload CSVs of their own real-world delivery data.
-- **Multi-Objective Optimization**: Balance travel time, distance, and workload fairness.
+## Validation and limitations
+
+- The synthetic-data generator uses local seeded random generators. The ML
+  split is 60% training, 20% validation and 20% final test. The selected
+  pipeline is refit on training plus validation before final test scoring.
+  Synthetic deliveries have no chronology.
+- The route checker validates depot closure, fleet size, capacity and
+  unique customer coverage independently of OR-Tools. A partial nearest
+  neighbor result leaves baseline totals and improvement null. The response
+  includes baseline_missing_customers so clients can explain the missing
+  comparison.
+- OR-Tools uses a time-limited heuristic search. Its successful result
+  certifies checked feasibility for the returned routes. The phase 1 API
+  does not claim an optimality proof.
+
+Run the backend checks and build the frontend from a checkout:
+
+~~~bash
+cd backend
+python -m pip install -r requirements-dev.txt
+ruff check app tests
+python -m pytest -q
+cd ../frontend
+npm ci
+npm run build
+~~~
