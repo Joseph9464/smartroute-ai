@@ -5,7 +5,8 @@
 SmartRoute AI combines travel-time prediction with Google OR-Tools
 for capacitated vehicle routing. The existing FastAPI and React workflow
 generates synthetic data, trains candidate models, solves a CVRP and
-displays the resulting routes on a map.
+displays the resulting routes on a map. This release covers the Phase 1 audit
+and corrections in the roadmap.
 
 Route costs are estimated under a fixed hour, weekday, traffic level and
 weather scenario. Geographic distances are Haversine great-circle distances.
@@ -84,14 +85,17 @@ Where $T_{ij}$ is the travel time predicted by the Machine Learning model.
 - `POST /api/datasets/generate`: Generates synthetic customers and deliveries. Optional query parameter: seed (default 42).
 - `POST /api/ml/train`: Compares linear regression, random forest and gradient boosting by validation RMSE. Returns final test metrics for the selected model.
 - `POST /api/ml/predict`: Predicts the travel time for a single delivery route.
-- `POST /api/optimization/run`: Solves the CVRP for a configured number of vehicles and capacity.
+- `POST /api/optimization/run`: Solves the CVRP for a configured number of vehicles and capacity. Optional JSON field: `time_limit_seconds` (1–120, default 10).
 
 ## Validation and limitations
 
 - The synthetic-data generator uses local seeded random generators. The ML
   split is 60% training, 20% validation and 20% final test. The selected
   pipeline is refit on training plus validation before final test scoring.
-  Synthetic deliveries have no chronology.
+  Synthetic deliveries have no chronology. Traffic and weather are one-hot
+  encoded in the fitted pipeline. Training and inference time accompany the
+  evaluation metrics. Negative or non-finite travel-time predictions are
+  replaced with a distance-based estimate.
 - The route checker validates depot closure, fleet size, capacity and
   unique customer coverage independently of OR-Tools. A partial nearest
   neighbor result leaves baseline totals and improvement null. The response
@@ -112,3 +116,6 @@ cd ../frontend
 npm ci
 npm run build
 ~~~
+
+GitHub Actions runs the backend checks under Python 3.11 and 3.12 and
+builds the frontend from the committed npm lockfile.
