@@ -178,3 +178,29 @@ p { line-height: 1.65; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
 }
+
+.planner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.planner-page .settings fieldset { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.planner-page .dataset-actions, .planner-page .import-help { grid-column: 1 / -1; }
+
+@media (min-width: 851px) {
+  .workspace-main:has(.planner-page) { padding-block: clamp(14px, 3vh, 30px); }
+  .planner-page, .planner-page .result-stack { gap: 12px; }
+  .planner-page .page-heading { align-items: center; margin-bottom: 0; }
+  .planner-page .page-heading h1 { font-size: clamp(1.95rem, 5.5vh, 3rem); }
+  .planner-page .page-heading p:not(.eyebrow) { margin-top: 4px; }
+  .planner-page .scenario { margin-block: 10px; }
+  .planner-page .map-header { padding: 8px 14px; }
+  .planner-page .map-filters { padding-top: 6px; }
+  .planner-page .stop-list { padding-block: 6px 9px; }
+  .planner-page .metric { padding: 8px 11px; }
+  .planner-page .metric dd { margin-top: 3px; }
+  .planner-page .map-empty, .planner-page .leaflet-container.route-map {
+    height: clamp(190px, calc(100dvh - 350px), 510px);
+    min-height: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .planner-page .page-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+}

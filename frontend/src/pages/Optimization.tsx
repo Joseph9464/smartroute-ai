@@ -85,13 +85,18 @@ export default function Optimization() {
   }
 
   return (
-    <div className="page-stack">
+    <div className="page-stack planner-page">
       <header className="page-heading">
-        <div><p className="eyebrow">SmartRoute AI / Workspace</p><h1>Route planner</h1><p>Configure a fleet and compare its delivery plan with a nearest-neighbor baseline.</p></div>
-        {run && <button className="button outline" onClick={() => exportRun(run)}><Download size={17} /> Export JSON</button>}
+        <div><h1>Route planner</h1><p>Plan delivery routes and compare them with a nearest-neighbor baseline.</p></div>
+        <div className="planner-actions">
+          <button type="submit" form="route-configuration" className="button run-button" disabled={!!busy}>
+            <Play size={16} aria-hidden="true" /> Run optimization
+          </button>
+          {run && <button className="button outline" onClick={() => exportRun(run)}><Download size={17} /> Export JSON</button>}
+        </div>
       </header>
       <div className="planner-grid">
-        <form className="panel settings" onSubmit={solve}>
+        <form id="route-configuration" className="panel settings" onSubmit={solve}>
           <div className="panel-heading"><SlidersHorizontal size={19} /><h2>Run configuration</h2></div>
           <div className="scenario">
             <strong>{dataset ? 'Imported stops' : 'Manhattan demo'}</strong>
@@ -122,7 +127,6 @@ export default function Optimization() {
               <p>Use an array of records or a JSON object with a customers array. Include a depot with customer ID 0 and zero demand.</p>
               <code>customer_id, latitude, longitude, demand</code>
             </details>
-            <button type="submit" className="button run-button"><Play size={16} aria-hidden="true" /> Run optimization</button>
           </fieldset>
         </form>
 
