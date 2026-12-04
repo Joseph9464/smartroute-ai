@@ -13,10 +13,10 @@ function FitRoutes({ routes }: { routes: VehicleRoute[] }) {
     const bounds = latLngBounds(routes.flatMap(route =>
       route.route.map(({ latitude, longitude }): [number, number] => [latitude, longitude])));
     function fit() {
-      if (bounds.isValid()) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+      if (bounds.isValid()) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15, animate: false });
     }
     fit();
-    const observer = new ResizeObserver(() => { map.invalidateSize(); fit(); });
+    const observer = new ResizeObserver(() => { map.invalidateSize({ pan: false }); fit(); });
     observer.observe(map.getContainer());
     return () => observer.disconnect();
   }, [map, routes]);
@@ -37,7 +37,7 @@ export function RouteMap({ routes }: { routes: VehicleRoute[] }) {
   return (
     <>
       <MapContainer center={[depot.latitude, depot.longitude]} zoom={12} scrollWheelZoom={false}
-        attributionControl={false} className="route-map">
+        attributionControl={false} zoomAnimation={false} fadeAnimation={false} className="route-map">
         <FitRoutes routes={routes} />
         <Marker position={[depot.latitude, depot.longitude]} icon={stopIcon('#15273b', true)} alt="Depot" title="Depot">
           <Popup>Depot · start and end of all routes</Popup>
