@@ -1,192 +1,157 @@
-import React, { useState } from 'react';
-import { generateData, trainModel, runOptimization } from '../services/api';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowUpRight, Download, FileUp, LoaderCircle, Play, RotateCcw, Route, SlidersHorizontal } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { api, errorMessage, runWorkspace } from '../services/api';
+import { demo, exportRun, useWorkspace, type Configuration, type Customer } from '../workspace';
 import { RouteMap } from '../components/RouteMap';
-import { Play, CheckCircle, Circle, AlertCircle, Download } from 'lucide-react';
+import { RunMetrics } from './Analytics';
 
-type StepStatus = 'idle' | 'loading' | 'success' | 'error';
+const fields = [
+  ['num_customers', 'Delivery stops', 1, 150],
+  ['seed', 'Scenario seed', 0, 2147483647],
+  ['number_of_vehicles', 'Available vehicles', 1, 50],
+  ['vehicle_capacity', 'Capacity per vehicle', 1, 1000000],
+  ['time_limit_seconds', 'Search limit (seconds)', 1, 120],
+] as const;
 
-interface Step {
-  id: string;
-  label: string;
-  status: StepStatus;
-  message?: string;
-}
+export default function Optimization() {
+  const { run, setRun } = useWorkspace();
+  const [values, setValues] = useState<Configuration>(() => run?.configuration ?? demo);
+  const [dataset, setDataset] = useState<{ source: string; customers: Customer[] } | null>(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const request = useRef<AbortController>();
+  useEffect(() => () => request.current?.abort(), []);
 
-const Optimization = () => {
-  const [loading, setLoading] = useState(false);
-  const [optResult, setOptResult] = useState<any>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  function reset() {
+    setValues(demo);
+    setDataset(null);
+    setError('');
+  }
 
-  const [numCustomers, setNumCustomers] = useState(30);
-  const [numVehicles, setNumVehicles] = useState(3);
-  const [vehicleCapacity, setVehicleCapacity] = useState(100);
-
-  const [steps, setSteps] = useState<Step[]>([
-    { id: 'data', label: 'Generating customers', status: 'idle' },
-    { id: 'ml', label: 'Training ML models', status: 'idle' },
-    { id: 'opt', label: 'Running VRP solver', status: 'idle' },
-  ]);
-
-  const updateStep = (id: string, status: StepStatus, message?: string) => {
-    setSteps(prev => prev.map(s => s.id === id ? { ...s, status, message } : s));
-  };
-
-  const handlePipeline = async () => {
-    setLoading(true);
-    setOptResult(null);
-    setErrorMsg(null);
-    setSteps(steps.map(s => ({ ...s, status: 'idle', message: undefined })));
-
+  async function importData(file: File) {
+    setBusy('Reading dataset…');
+    setError('');
     try {
-      updateStep('data', 'loading');
-      await generateData(numCustomers);
-      updateStep('data', 'success', 'Dataset generated');
-      
-      updateStep('ml', 'loading');
-      const m = await trainModel();
-      updateStep('ml', 'success', `Trained: ${m.best_model}`);
-      
-      updateStep('opt', 'loading');
-      const res = await runOptimization({
-        number_of_vehicles: numVehicles,
-        vehicle_capacity: vehicleCapacity,
-        objective: 'minimize_travel_time'
-      });
-      
-      setOptResult(res);
-      updateStep('opt', 'success', 'Optimization completed');
-      
-    } catch (err: any) {
-      const errMsg = err.response?.data?.detail || err.message || 'An error occurred';
-      setErrorMsg(errMsg);
-      setSteps(prev => prev.map(s => s.status === 'loading' ? { ...s, status: 'error', message: errMsg } : s));
+      if (file.size > 256_000) throw new Error('Choose a JSON file smaller than 256 KB.');
+      const data = JSON.parse(await file.text());
+      const rows = Array.isArray(data) ? data : data?.customers;
+      if (!Array.isArray(rows) || rows.length < 2 || rows.length > 151 ||
+          rows.some(row => !row || !['customer_id', 'latitude', 'longitude', 'demand'].every(key => typeof row[key] === 'number'))) {
+        throw new Error('Provide 2–151 customer records, including the depot, with numeric customer_id, latitude, longitude and demand.');
+      }
+      setDataset({ source: file.name, customers: rows });
+    } catch (reason) {
+      setError(reason instanceof SyntaxError ? 'The file contains invalid JSON.' : errorMessage(reason));
     } finally {
-      setLoading(false);
+      setBusy('');
     }
-  };
+  }
 
-  const renderStepIcon = (status: StepStatus) => {
-    if (status === 'success') return <CheckCircle className="w-5 h-5 text-green-500" />;
-    if (status === 'loading') return <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin"></div>;
-    if (status === 'error') return <AlertCircle className="w-5 h-5 text-red-500" />;
-    return <Circle className="w-5 h-5 text-slate-300" />;
-  };
+  async function loadDataset() {
+    setBusy('Loading saved dataset…');
+    setError('');
+    try {
+      const { data } = await api.get<{ customers: Customer[] }>('/datasets/');
+      if (data.customers.length < 2 || data.customers.length > 151) {
+        throw new Error('Generate a dataset with 1–150 delivery stops in Datasets first.');
+      }
+      setDataset({ source: 'Saved dataset', customers: data.customers });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy('');
+    }
+  }
 
-  const downloadJSON = () => {
-    if (!optResult) return;
-    const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(optResult, null, 2));
-    const downloadAnchorNode = document.createElement('a');
-    downloadAnchorNode.setAttribute("href",     dataStr);
-    downloadAnchorNode.setAttribute("download", "optimization_results.json");
-    document.body.appendChild(downloadAnchorNode); // required for firefox
-    downloadAnchorNode.click();
-    downloadAnchorNode.remove();
+  async function solve(event: FormEvent) {
+    event.preventDefault();
+    const controller = new AbortController();
+    request.current = controller;
+    setError('');
+    setRun(null);
+    setBusy('Running route optimization…');
+    try {
+      const configuration = dataset
+        ? { ...values, num_customers: dataset.customers.length - 1, seed: demo.seed }
+        : values;
+      const result = await runWorkspace(configuration, dataset?.customers, controller.signal);
+      setRun({ result, configuration, source: dataset?.source ?? `Synthetic scenario · seed ${values.seed}` });
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(errorMessage(reason));
+    } finally {
+      if (!controller.signal.aborted) setBusy('');
+    }
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-slate-800">Route Optimization</h2>
-        {optResult && (
-          <button onClick={downloadJSON} className="bg-slate-800 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-slate-700">
-            <Download className="w-4 h-4" /> Export Results
-          </button>
-        )}
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        
-        {/* Settings Panel */}
-        <div className="bg-white p-6 rounded-xl shadow-sm border border-slate-200 h-fit space-y-6">
-          <div>
-            <h3 className="font-semibold text-slate-800 mb-4">Pipeline Settings</h3>
-            <div className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1">Customers</label>
-                <input type="number" className="w-full border p-2 rounded" value={numCustomers} onChange={e => setNumCustomers(Number(e.target.value))} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1">Vehicles</label>
-                <input type="number" className="w-full border p-2 rounded" value={numVehicles} onChange={e => setNumVehicles(Number(e.target.value))} />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-600 mb-1">Vehicle Capacity</label>
-                <input type="number" className="w-full border p-2 rounded" value={vehicleCapacity} onChange={e => setVehicleCapacity(Number(e.target.value))} />
-              </div>
-              <button 
-                onClick={handlePipeline}
-                disabled={loading}
-                className={`w-full py-3 mt-2 rounded-lg font-semibold text-white flex items-center justify-center gap-2 transition-colors ${loading ? 'bg-blue-400 cursor-not-allowed' : 'bg-blue-600 hover:bg-blue-700'}`}
-              >
-                {loading ? <span className="animate-pulse">Processing...</span> : <><Play className="w-5 h-5" /> Run Full Pipeline</>}
-              </button>
-            </div>
+    <div className="page-stack">
+      <header className="page-heading">
+        <div><p className="eyebrow">SmartRoute AI / Workspace</p><h1>Route planner</h1><p>Configure a fleet and compare its delivery plan with a nearest-neighbor baseline.</p></div>
+        {run && <button className="button outline" onClick={() => exportRun(run)}><Download size={17} /> Export JSON</button>}
+      </header>
+      <div className="planner-grid">
+        <form className="panel settings" onSubmit={solve}>
+          <div className="panel-heading"><SlidersHorizontal size={19} /><h2>Run configuration</h2></div>
+          <div className="scenario">
+            <strong>{dataset ? 'Imported stops' : 'Manhattan demo'}</strong>
+            <p>{dataset ? `${dataset.source} · ${dataset.customers.length - 1} ${dataset.customers.length === 2 ? 'stop' : 'stops'}` : 'Seeded synthetic depot and delivery stops.'}</p>
           </div>
-
-          <div>
-            <h3 className="text-md font-semibold mb-3 text-slate-700">Execution Status</h3>
-            <div className="space-y-3">
-              {steps.map(step => (
-                <div key={step.id} className="flex items-start gap-3">
-                  <div className="mt-0.5">{renderStepIcon(step.status)}</div>
-                  <div>
-                    <p className={`text-sm font-medium ${step.status === 'error' ? 'text-red-600' : 'text-slate-700'}`}>{step.label}</p>
-                    {step.message && <p className="text-xs text-slate-500 mt-0.5">{step.status === 'success' ? `✓ ${step.message}` : step.message}</p>}
-                  </div>
-                </div>
-              ))}
+          <fieldset disabled={!!busy}>
+            {fields.map(([name, label, min, max]) => (
+              <label key={name}>{label}
+                <input type="number" min={min} max={max} step="1" required
+                  disabled={!!dataset && (name === 'seed' || name === 'num_customers')}
+                  value={Number.isNaN(values[name]) ? '' : values[name]}
+                  onChange={event => setValues({ ...values, [name]: event.target.valueAsNumber })} />
+              </label>
+            ))}
+            <div className="dataset-actions">
+              <label className="file-button"><FileUp size={16} aria-hidden="true" /> Import JSON
+                <input type="file" accept=".json,application/json" onChange={event => {
+                  const file = event.target.files?.[0];
+                  event.target.value = '';
+                  if (file) void importData(file);
+                }} />
+              </label>
+              <button type="button" className="small-action" onClick={loadDataset}>Use saved dataset</button>
+              <button type="button" className="small-action" onClick={reset}><RotateCcw size={14} /> Reset demo</button>
             </div>
+            <details className="import-help">
+              <summary>JSON import format</summary>
+              <p>Use an array of records or a JSON object with a customers array. Include a depot with customer ID 0 and zero demand.</p>
+              <code>customer_id, latitude, longitude, demand</code>
+            </details>
+            <button type="submit" className="button run-button"><Play size={16} aria-hidden="true" /> Run optimization</button>
+          </fieldset>
+        </form>
+
+        <div className="result-stack">
+          <div role="status" className={busy ? 'progress-message' : 'sr-only'}>
+            {busy ? <><LoaderCircle className="spinner" size={18} aria-hidden="true" />{busy}</> : run ? 'Optimization complete.' : ''}
           </div>
-        </div>
-        
-        {/* Map & Results */}
-        <div className="col-span-1 lg:col-span-2 space-y-6 flex flex-col">
-          
-          {errorMsg && (
-            <div className="bg-red-50 border border-red-200 text-red-700 p-4 rounded-xl flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 mt-0.5 flex-shrink-0" />
-              <div>
-                <h4 className="font-semibold">Optimization Failed</h4>
-                <p className="text-sm mt-1">{errorMsg}</p>
-              </div>
+          {error && <p className="error-message" role="alert">{error}</p>}
+          {run && <RunMetrics result={run.result} />}
+          <section className="panel map-panel">
+            <div className="map-header">
+              <div><div className="panel-heading"><Route size={19} /><h2>Route network</h2></div><p>Great-circle distance · schematic route segments</p></div>
+              {run && <span className="data-tag">{run.result.customer_count} {run.result.customer_count === 1 ? 'stop' : 'stops'}</span>}
             </div>
-          )}
-
-          <p className="text-sm text-slate-600">Predicted times use a fixed traffic and weather scenario. Map lines illustrate visit order and geographic segments.</p>
-          {optResult?.baseline_missing_customers?.length > 0 && (
-            <p className="text-sm text-slate-600">
-              Nearest neighbor left {optResult.baseline_missing_customers.length} customers unserved.
-            </p>
-          )}
-
-          {optResult && (
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <p className="text-sm text-slate-500 font-medium">Distance</p>
-                <p className="text-xl font-bold text-slate-800">{optResult.total_distance.toFixed(1)} km</p>
+            {run ? <RouteMap routes={run.result.routes} /> : (
+              <div className="map-empty">
+                <Route size={33} aria-hidden="true" />
+                <strong>Routes will appear here</strong>
+                <span>Run optimization to generate a delivery plan.</span>
               </div>
-              <div className="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                <p className="text-sm text-slate-500 font-medium">Pred. Time</p>
-                <p className="text-xl font-bold text-slate-800">{optResult.total_predicted_time.toFixed(1)} min</p>
-              </div>
-              <div className="bg-slate-100 p-4 rounded-xl shadow-sm border border-slate-300">
-                <p className="text-sm text-slate-600 font-medium">Baseline Time</p>
-                <p className="text-xl font-bold text-slate-700">{optResult.baseline_time == null ? 'Unavailable' : optResult.baseline_time.toFixed(1) + ' min'}</p>
-              </div>
-              <div className="bg-green-50 p-4 rounded-xl shadow-sm border border-green-200">
-                <p className="text-sm text-green-700 font-medium">Improvement</p>
-                <p className="text-xl font-bold text-green-700">{optResult.improvement == null ? 'Not comparable' : optResult.improvement.toFixed(1) + '%'}</p>
-              </div>
-            </div>
-          )}
-          
-          <div className="bg-white p-2 rounded-xl shadow-sm border border-slate-200 flex-1 min-h-[500px] relative">
-            <RouteMap routes={optResult ? optResult.routes : []} />
-          </div>
+            )}
+          </section>
+          {run && <section className="panel result-note">
+            <div><h2>Completed run</h2><p>{run.source} · {run.result.travel_time_model} · {run.result.optimization_time.toFixed(2)} s to build costs and solve</p></div>
+            <Link to="/analytics" className="text-link">View run analytics <ArrowUpRight size={17} /></Link>
+          </section>}
+          <p className="method-note">The solver minimizes total predicted travel time under a fixed scenario. Time estimates use a model trained on synthetic deliveries. Distance and time gains are measured separately.</p>
         </div>
       </div>
     </div>
   );
-};
-
-export default Optimization;
+}

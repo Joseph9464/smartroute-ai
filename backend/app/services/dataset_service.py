@@ -21,9 +21,7 @@ DATA_DIR = Path("/tmp/data") if IS_VERCEL else BASE_DIR / "data"
 FALLBACK_DATA_DIR = BASE_DIR / "data"
 
 
-def generate_synthetic_data(
-    num_customers: int = 50, filename: str = "synthetic_data.csv", *, seed: int = 42
-) -> dict[str, pd.DataFrame]:
+def build_synthetic_data(num_customers: int, *, seed: int) -> dict[str, pd.DataFrame]:
     """Generate synthetic dataset for customers and historical deliveries."""
 
     rng = random.Random(seed)
@@ -90,11 +88,18 @@ def generate_synthetic_data(
 
     df_deliveries = pd.DataFrame(deliveries)
 
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    df_customers.to_csv(str(DATA_DIR / "customers.csv"), index=False)
-    df_deliveries.to_csv(str(DATA_DIR / filename), index=False)
-
     return {"customers": df_customers, "deliveries": df_deliveries}
+
+
+def generate_synthetic_data(
+    num_customers: int = 50, filename: str = "synthetic_data.csv", *, seed: int = 42
+) -> dict[str, pd.DataFrame]:
+    result = build_synthetic_data(num_customers, seed=seed)
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    result["customers"].to_csv(str(DATA_DIR / "customers.csv"), index=False)
+    result["deliveries"].to_csv(str(DATA_DIR / filename), index=False)
+
+    return result
 
 
 def get_customers() -> pd.DataFrame:

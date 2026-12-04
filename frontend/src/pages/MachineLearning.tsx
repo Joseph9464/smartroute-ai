@@ -1,18 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { trainModel } from '../services/api';
-import { BrainCircuit, Play, BarChart2, Clock } from 'lucide-react';
+import { useState } from 'react';
+import { errorMessage, trainModel, type ModelEvaluation } from '../services/api';
+import { BrainCircuit, Play, Clock } from 'lucide-react';
 
 const MachineLearning = () => {
+  const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [results, setResults] = useState<any>(null);
+  const [results, setResults] = useState<ModelEvaluation | null>(null);
 
   const handleTrain = async () => {
     setLoading(true);
+    setError('');
     try {
       const res = await trainModel();
       setResults(res);
-    } catch (err) {
-      console.error(err);
+    } catch (reason) {
+      setError(errorMessage(reason));
     } finally {
       setLoading(false);
     }
@@ -20,16 +22,18 @@ const MachineLearning = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-slate-800">Machine Learning Models</h2>
+      <header className="page-heading">
+        <div><p className="eyebrow">SmartRoute AI / Workspace</p><h1>Model lab</h1><p>Evaluate candidate travel-time models using the saved synthetic deliveries.</p></div>
         <button 
           onClick={handleTrain} 
           disabled={loading}
-          className="bg-blue-600 text-white px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-blue-700 disabled:opacity-50"
+          className="button run-button"
         >
           {loading ? <span className="animate-pulse">Training Models...</span> : <><Play className="w-4 h-4" /> Train Models</>}
         </button>
-      </div>
+      </header>
+      {error && <p className="error-message" role="alert">{error}</p>}
+      <p role="status" className="sr-only">{loading ? 'Training models…' : results ? 'Training complete.' : ''}</p>
 
       {!results && !loading && (
         <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-slate-500">
@@ -54,7 +58,7 @@ const MachineLearning = () => {
             </p>
           )}
 
-          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200">
                 <tr>
@@ -66,7 +70,7 @@ const MachineLearning = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {results.models.map((m: any) => (
+                {results.models.map((m) => (
                   <tr key={m.model_name} className={m.model_name === results.best_model ? 'bg-blue-50/50' : ''}>
                     <td className="px-6 py-4 font-medium flex items-center gap-2">
                       {m.model_name === results.best_model && <span className="w-2 h-2 rounded-full bg-blue-500"></span>}

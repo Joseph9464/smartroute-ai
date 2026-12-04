@@ -26,6 +26,8 @@ def calculate_distance_matrix(
     day_of_week: int = 2,
     traffic: str = "Medium",
     weather: str = "Sunny",
+    *,
+    predict=None,
 ) -> tuple[list[list[int]], list[list[float]]]:
     n = len(customers)
     time_matrix = [[0] * n for _ in range(n)]
@@ -52,7 +54,7 @@ def calculate_distance_matrix(
                 pairs.append((i, j, dist_km))
 
     # Bulk predict
-    preds = predict_travel_times_bulk(reqs)
+    preds = (predict or predict_travel_times_bulk)(reqs)
 
     # Populate matrices
     for idx, (i, j, dist_km) in enumerate(pairs):
@@ -65,13 +67,15 @@ def calculate_distance_matrix(
     return time_matrix, dist_matrix
 
 
-def run_optimization(req: OptimizationRequest) -> OptimizationResponse:
+def run_optimization(
+    req: OptimizationRequest, *, customers: pd.DataFrame | None = None, predict=None
+) -> OptimizationResponse:
     start_time = time.time()
     logger.info(
         f"Starting optimization for {req.number_of_vehicles} vehicles with capacity {req.vehicle_capacity}."
     )
 
-    df_customers = get_customers()
+    df_customers = get_customers() if customers is None else customers
     if df_customers.empty:
         raise ValueError("No customer data available.")
 
@@ -86,7 +90,10 @@ def run_optimization(req: OptimizationRequest) -> OptimizationResponse:
         )
 
     logger.info("Calculating distance and time matrices...")
-    time_matrix, dist_matrix = calculate_distance_matrix(df_customers)
+    if max(demands) > req.vehicle_capacity:
+        raise ValueError("A customer demand exceeds the capacity of a single vehicle.")
+    matrix_options = {} if predict is None else {"predict": predict}
+    time_matrix, dist_matrix = calculate_distance_matrix(df_customers, **matrix_options)
 
     data = {}
     data["time_matrix"] = time_matrix

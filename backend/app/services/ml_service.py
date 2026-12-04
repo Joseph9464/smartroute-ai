@@ -62,7 +62,17 @@ def train_model(*, seed: int = 42) -> MultiModelTrainingResponse:
         data_path = BASE_DIR / "data" / "synthetic_data.csv"
     if not data_path.exists():
         raise FileNotFoundError("Data file not found. Generate synthetic data first.")
-    data = pd.read_csv(data_path)
+    best_model, metrics = fit_models(pd.read_csv(data_path), seed=seed)
+    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(best_model, MODEL_PATH)
+    global _cached_model
+    _cached_model = best_model
+    return metrics
+
+
+def fit_models(
+    data: pd.DataFrame, *, seed: int = 42
+) -> tuple[Pipeline, MultiModelTrainingResponse]:
     if len(data) < 10:
         raise ValueError(
             "At least ten delivery records are required for train/validation/test."
@@ -115,11 +125,7 @@ def train_model(*, seed: int = 42) -> MultiModelTrainingResponse:
         test[target],
         perf_counter() - started,
     )
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(best_model, MODEL_PATH)
-    global _cached_model
-    _cached_model = best_model
-    return MultiModelTrainingResponse(
+    return best_model, MultiModelTrainingResponse(
         models=results, best_model=best_name, test_metrics=final
     )
 
@@ -140,10 +146,13 @@ def predict_travel_time(req: PredictionRequest) -> float:
     return predict_travel_times_bulk([req])[0]
 
 
-def predict_travel_times_bulk(reqs: list[PredictionRequest]) -> list[float]:
+def predict_travel_times_bulk(
+    reqs: list[PredictionRequest], *, model=None
+) -> list[float]:
     if not reqs:
         return []
-    model = get_model()
+    if model is None:
+        model = get_model()
     features = pd.DataFrame([req.model_dump() for req in reqs], columns=FEATURES)
     if not isinstance(model, Pipeline):
         # Older model artifacts used numeric codes.

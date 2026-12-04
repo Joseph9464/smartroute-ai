@@ -1,64 +1,84 @@
-# SmartRoute AI
+# OptiLab · SmartRoute AI
 
-**Hybrid Machine Learning and Combinatorial Optimization for Intelligent Logistics**
+**Mathematics. Intelligence. Impact.**
 
-SmartRoute AI combines travel-time prediction with Google OR-Tools
-for capacitated vehicle routing. The existing FastAPI and React workflow
-generates synthetic data, trains candidate models, solves a CVRP and
-displays the resulting routes on a map. This release covers the Phase 1 audit
-and corrections in the roadmap.
+SmartRoute AI is OptiLab's first product. It combines travel-time prediction
+with Google OR-Tools to plan capacitated delivery routes. The platform uses
+React, TypeScript, Tailwind CSS, FastAPI and Leaflet. Comparison charts use HTML
+and CSS and expose their values as text.
 
-Route costs are estimated under a fixed hour, weekday, traffic level and
-weather scenario. Geographic distances are Haversine great-circle distances.
-The map illustrates visit order with geographic segments.
+## Run locally
 
-[SmartRoute AI 2.0 roadmap](ROADMAP.md)
+From the repository root, start both services with Docker Compose and open
+[OptiLab](http://localhost:5173). The [API reference](http://localhost:8000/docs)
+is also available. Set `FRONTEND_PORT` or `BACKEND_PORT` before running Compose
+if a default host port is occupied.
 
-## Project Architecture
-
-```text
-                    ┌─────────────────────┐
-                    │ Historical Data     │
-                    │ (Synthetic Gen)     │
-                    └──────────┬──────────┘
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │ Machine Learning    │
-                    │ Prediction Engine   │
-                    │ (selected model)     │
-                    └──────────┬──────────┘
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │ Optimization Engine │
-                    │ (Google OR-Tools)   │
-                    └──────────┬──────────┘
-                               │
-                               ▼
-                    ┌─────────────────────┐
-                    │ Interactive Map     │
-                    │ (React Leaflet)     │
-                    └─────────────────────┘
+```bash
+docker compose up --build
 ```
 
-## Features
-- **Machine Learning**: Predicts travel time given geographic distance, time of day, weather, and traffic.
-- **Optimization**: Solves the CVRP using a Guided Local Search metaheuristic to minimize total predicted travel time for the configured scenario.
-- **Interactive UI**: A unified dashboard built with React and Tailwind CSS that allows end-to-end data generation, training, and route visualization.
-- **Deployment**: Fully dockerized backend (FastAPI) and frontend (Vite).
+For a setup without Docker, use Python 3.11 or 3.12 and Node.js 20 or later.
+In the first terminal, from the repository root:
 
-## Installation & Running
+```bash
+python -m venv .venv
+source .venv/bin/activate
+cd backend
+python -m pip install -r requirements.txt
+python -m uvicorn app.main:app --port 8000
+```
 
-Ensure you have Docker and Docker Compose installed. 
+In a second terminal, from the repository root:
 
-1. Clone or navigate to the repository.
-2. Start the services using Docker:
-   ```bash
-   docker compose up --build
-   ```
-3. Access the frontend at `http://localhost:5173`.
-4. Access the API documentation at `http://localhost:8000/docs`.
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Dependency installation requires network access. Once installed, the
+application runs locally without external APIs, fonts, map tiles or assets.
+For a production-bundle smoke test, run `npm run build` and `npm run preview`
+in the frontend with the backend running. On a different backend port, set
+`VITE_API_UPSTREAM` to the backend origin when starting Vite.
+
+## Demo walkthrough
+
+1. Open **Launch Demo** from the OptiLab homepage.
+2. Keep the preset of 24 synthetic delivery stops, seed 42, three vehicles,
+   130 units per vehicle and a two-second solver limit. Select **Run optimization**.
+3. Filter the route map by vehicle, inspect customer popups or open the route
+   stop sequences. Compare baseline and optimized distance on the planner.
+4. Open **Run analytics** to compare distance, predicted travel time and vehicle
+   loads. Use **Export JSON** to download the configuration, data source label,
+   route coordinates, per-stop demand, scores and timings.
+5. Under **Datasets**, generate and inspect saved records. Select **Use saved
+   dataset** in the route planner to solve for those records. The **Model lab**
+   can train and evaluate candidate models on the saved synthetic deliveries.
+
+The preset reproduces the problem inputs. The time-limited heuristic can
+return different feasible routes on different machines. Workspace runs use an
+isolated model trained in memory on a seeded synthetic training set and leave
+the saved dataset and model lab files untouched. Run results are held in the
+current workspace session until a new run, page reload or return to the homepage.
+
+## Import customer locations
+
+Use **Import JSON** in the planner. Upload an array of 2–151 records (including
+the depot) or an object containing a `customers` array. Use unique nonnegative
+integer IDs, a depot with ID 0 and zero demand, integer nonnegative demand and
+valid latitude and longitude coordinates. Coordinates are in decimal degrees
+and demands use the same units as vehicle capacity. This file supplies route
+locations and demand; the workspace uses its seeded model for travel times.
+
+```json
+[
+  { "customer_id": 0, "latitude": 45.8336, "longitude": 1.2611, "demand": 0 },
+  { "customer_id": 12, "latitude": 45.8499, "longitude": 1.2860, "demand": 8 },
+  { "customer_id": 35, "latitude": 45.8173, "longitude": 1.2531, "demand": 10 }
+]
+```
 
 ## Mathematical Formulation
 
@@ -85,6 +105,7 @@ Where $T_{ij}$ is the travel time predicted by the Machine Learning model.
 - `POST /api/datasets/generate`: Generates synthetic customers and deliveries. Optional query parameter: seed (default 42).
 - `POST /api/ml/train`: Compares linear regression, random forest and gradient boosting by validation RMSE. Returns final test metrics for the selected model.
 - `POST /api/ml/predict`: Predicts the travel time for a single delivery route.
+- `POST /api/optimization/workspace`: Solves a seeded or imported workspace scenario and returns distances, predicted times, route details, and both improvement percentages.
 - `POST /api/optimization/run`: Solves the CVRP for a configured number of vehicles and capacity. Optional JSON field: `time_limit_seconds` (1–120, default 10).
 
 ## Validation and limitations
@@ -102,8 +123,12 @@ Where $T_{ij}$ is the travel time predicted by the Machine Learning model.
   includes baseline_missing_customers so clients can explain the missing
   comparison.
 - OR-Tools uses a time-limited heuristic search. Its successful result
-  certifies checked feasibility for the returned routes. The phase 1 API
-  does not claim an optimality proof.
+  certifies checked feasibility for the returned routes. The API
+  does not claim an optimality proof. Distances are Haversine great-circle
+  estimates, and time is predicted for a fixed traffic and weather scenario.
+  The map draws schematic segments. A feasible baseline is required for
+  comparison, and a zero baseline has no defined percentage gain. A
+  negative gain means the corresponding metric increased.
 
 Run the backend checks and build the frontend from a checkout:
 
@@ -119,3 +144,5 @@ npm run build
 
 GitHub Actions runs the backend checks under Python 3.11 and 3.12 and
 builds the frontend from the committed npm lockfile.
+
+See the [future development roadmap](ROADMAP.md) for work beyond this MVP.
